@@ -111,16 +111,50 @@ Input (82-dim per node)
 
 ---
 
-## Requirements
+## Setup
 
-The inference pipeline runs on Python 3.13; all versions, including PLINK2 for PRS scoring, are fixed in `environment.yml`. A GPU is optional.
+Linux with conda is required; a GPU is optional. Run the three steps once, from the repository folder.
+
+| Step | Command | Needed for |
+|---|---|---|
+| 1. Environment | `conda env create -f environment.yml` | everything |
+| 2. PRS weights | `bash inference/download_prs.sh` | PRS scoring in a new cohort |
+| 3. Test | run the simulated example | checking the installation |
+
+### 1. Create the environment
 
 ```bash
+git clone https://github.com/terryjiyao/LifeGraph.git
+cd LifeGraph
 conda env create -f environment.yml
 conda activate lifegraph
 ```
 
-Test the installation on the simulated example (no real data); the last command should end with `[PASS]`:
+All versions are fixed in `environment.yml` (Python 3.13), including PLINK2 for PRS scoring.
+
+### 2. Download the PRS weights
+
+```bash
+bash inference/download_prs.sh                    # saves to prs_weights/ in this repository
+bash inference/download_prs.sh /path/to/folder    # or to a folder with more space
+```
+
+The script downloads one archive (about 3.1 GB), verifies its checksum and unpacks 597 weight files: 199 FinnGen R12 phenotypes × 3 methods (C+T, LDpred2, lassosum2), trained with PennPRS. It ends with `[PASS]`. After an interruption, run the same command again.
+
+```
+prs_weights/FinnGen_PRS_LifeGraph/
+└── <phenotype folder>/
+    ├── EUR_finngen_R12_<phenotype>.C+T-pseudo.PRS.txt
+    ├── EUR_finngen_R12_<phenotype>.LDpred2-pseudo.PRS.txt
+    └── EUR_finngen_R12_<phenotype>.lassosum2-pseudo.PRS.txt
+```
+
+- **Columns of each file:** `CHR`, `SNP` (rsID), `A1` (effect allele), `A2`, `BETA`.
+- **File to disease:** `reference/prs_manifest.tsv` gives the ICD-10 code of every file and the column of `prs.parquet` that holds its score, e.g. `E11_prs_LDpred2-pseudo`.
+
+### 3. Test the installation
+
+The example uses simulated data and does not need the PRS weights. The last command should end with `[PASS]`.
 
 ```bash
 for s in 01_check_inputs 02_build_cohort 03_build_edges 04_build_nodes 05_predict 06_evaluate; do
@@ -129,7 +163,9 @@ done
 python example/check_example.py
 ```
 
-The scripts in `all_of_us/` ran on the All of Us Researcher Workbench and need more packages:
+### Packages for `all_of_us/`
+
+These scripts ran on the All of Us Researcher Workbench and are not needed for inference. They use additional packages:
 
 - Python: pandas-gbq, statsmodels, scikit-survival, umap-learn, matplotlib
 - R: tidyverse, data.table, janitor, ggpubr, gtsummary, nanoparquet, bit64, allofus, bigrquery, [BioAge](https://github.com/dayoonkwon/BioAge)
@@ -150,6 +186,7 @@ LifeGraph/
 │   └── GH07a, b, c       # training, evaluation, Shapley attribution
 ├── inference/            # apply the trained model to a new cohort
 │   ├── config.yaml       # the only file to edit
+│   ├── download_prs.sh   # download the PRS weights (about 3.1 GB)
 │   ├── 01_check_inputs.py
 │   ├── 02_build_cohort.py
 │   ├── 03_build_edges.py
@@ -160,7 +197,7 @@ LifeGraph/
 ├── model/
 │   ├── full/             # checkpoints, configuration, scalers and global edges
 │   └── ablation/         # the same model without genetic information
-├── reference/            # target ICD list, PRS phenotypes, ICD embeddings, global edges
+├── reference/            # target ICD list, PRS manifest, ICD embeddings, global edges
 ├── environment.yml
 └── README.md
 ```

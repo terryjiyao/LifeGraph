@@ -15,6 +15,7 @@ diagnosis*.tsv
 !example/input/*
 
 # PRS weights are distributed separately
+prs_weights/
 *.PRS.txt
 *.PRS.txt.gz
 *.tar.gz
