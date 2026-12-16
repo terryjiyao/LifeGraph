@@ -1,0 +1,26 @@
+# Pipeline outputs and individual-level data must not be committed
+output/
+*.sscore
+*.sscore.*
+*.pgen
+*.pvar
+*.psam
+*.bed
+*.bim
+*.fam
+*.parquet
+person*.tsv
+diagnosis*.tsv
+# The simulated example is the only exception
+!example/input/*
+
+# PRS weights are distributed separately
+*.PRS.txt
+*.PRS.txt.gz
+*.tar.gz
+
+# Temporary files
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store

@@ -1,0 +1,27 @@
+# LifeGraph inference environment
+#   conda env create -f environment.yml
+#   conda activate lifegraph
+# Versions are fixed on purpose:
+#   - scikit-learn 1.9.1 wrote model/*/preprocess.pkl
+#   - newer PyTorch releases (tested: 2.16) do not work with torch-geometric 2.8.1
+name: lifegraph
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.13
+  - plink2=2.0.0b1.post4        # PRS scoring
+  - pip
+  - pip:
+      - numpy==2.5.3
+      - pandas==2.3.3
+      - pyarrow==26.0.1
+      - scipy==1.18.1
+      - scikit-learn==1.9.1
+      - torch==2.10.0
+      - torch-geometric==2.8.1
+      - lifelines==0.30.3       # evaluation
+      - pycox==0.3.0            # evaluation
+      - torchtuples==0.2.2      # needed by pycox
+      - PyYAML==6.0.3

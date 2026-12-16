@@ -1,0 +1,51 @@
+# =============================================================================
+# LifeGraph inference settings. This is the only file to edit for a new cohort.
+# Relative paths are resolved from the folder of this config file.
+# =============================================================================
+
+cohort_name: MyCohort
+
+# ---- Standard input files, prepared by the cohort-specific preprocessing ----
+input:
+  person: /path/to/person.tsv          # person_id, date_of_birth, sex_at_birth, ancestry[, date_of_death, last_ehr_date]
+  diagnosis: /path/to/diagnosis.tsv    # person_id, icd10, date (one row per record, all dates)
+  prs: /path/to/prs.parquet            # person_id + 597 columns {icd}_prs_{method}, raw score sums
+
+# ---- Output folder: intermediate files and results/<model run> ----
+output_dir: /path/to/output
+
+# ---- Last date covered by the data release (YYYY-MM-DD) ----
+# Needed for outcomes (evaluation). Use null when the cohort is only scored.
+admin_cutoff: null
+
+# ---- Model: "full" or "ablation" (without PRS) ----
+model:
+  run: full
+  checkpoint: gat_dsm_best_ctd.pt
+
+# ---- PRS standardization ----
+# cohort: z-score within each ancestry group of this cohort (default, as in AoU training)
+# aou:    AoU training scalers; only when an ancestry group is too small for its own mean and SD
+prs_scaler: cohort
+
+batch_size: 64
+device: auto                           # auto, cpu or cuda
+
+# ---- Evaluation (step 06) ----
+evaluation:
+  min_events: 20                       # events needed to evaluate a disease
+  min_events_ancestry: 100             # events needed to evaluate a disease within one ancestry group
+  n_bootstrap: 100                     # bootstrap samples for the C-index of mortality
+  min_cell_count: 20                   # counts of 1 to 19 are written as "<20" in the result tables
+
+# ---- Files of this repository ----
+repo:
+  model_dir: ../model
+  model_code_dir: ../all_of_us         # folder with GH07_model.py
+  reference_dir: ../reference
+
+# ---- Study design of the trained model: do not change ----
+design:
+  obs_start: "2006-01-01"              # observation window start (inclusive)
+  obs_end: "2016-01-01"                # observation window end (exclusive)
+  index_date: "2017-01-01"

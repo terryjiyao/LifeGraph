@@ -113,33 +113,65 @@ Input (82-dim per node)
 
 ## Requirements
 
-- Python ≥ 3.10
-- PyTorch, PyTorch Geometric (`GATv2Conv`)
-- auton-survival (Deep Survival Machines)
-- pycox, lifelines, scikit-learn, scipy, umap-learn
-- PLINK2 (PRS scoring); R with `RISCA` (adjusted AUC)
+The inference pipeline runs on Python 3.13; all versions, including PLINK2 for PRS scoring, are fixed in `environment.yml`. A GPU is optional.
+
+```bash
+conda env create -f environment.yml
+conda activate lifegraph
+```
+
+Test the installation on the simulated example (no real data); the last command should end with `[PASS]`:
+
+```bash
+for s in 01_check_inputs 02_build_cohort 03_build_edges 04_build_nodes 05_predict 06_evaluate; do
+  python inference/$s.py example/config_example.yaml || break
+done
+python example/check_example.py
+```
+
+The scripts in `all_of_us/` ran on the All of Us Researcher Workbench and need more packages:
+
+- Python: pandas-gbq, statsmodels, scikit-survival, umap-learn, matplotlib
+- R: tidyverse, data.table, janitor, ggpubr, gtsummary, nanoparquet, bit64, allofus, bigrquery, [BioAge](https://github.com/dayoonkwon/BioAge)
 
 ---
 
 ## Repository structure
 
-*(To be updated.)*
-
 ```
 LifeGraph/
-├── graph_construction/   # global PRS edges, co-diagnosis edges, node features
-├── labels/               # survival targets and masks
-├── model/                # GATv2 encoder + DSM head
-├── train/                # training and evaluation
-├── interpretation/       # attention and embedding analyses
+├── all_of_us/            # development in All of Us (code only, outputs removed)
+│   ├── GH01              # cohort, diagnoses and survival outcomes
+│   ├── GH02              # cross-trait PRS performance
+│   ├── GH03, GH04        # graph edges; node features, labels and data split
+│   ├── GH05a, GH05b      # PheRS and Cox baselines
+│   ├── GH06a, GH06b      # Charlson index, EMRAge and PhenoAge
+│   ├── GH07_model.py     # GATv2 encoder, DSM head, loss and survival functions
+│   └── GH07a, b, c       # training, evaluation, Shapley attribution
+├── inference/            # apply the trained model to a new cohort
+│   ├── config.yaml       # the only file to edit
+│   ├── 01_check_inputs.py
+│   ├── 02_build_cohort.py
+│   ├── 03_build_edges.py
+│   ├── 04_build_nodes.py
+│   ├── 05_predict.py     # six-year risks and health profile score
+│   └── 06_evaluate.py    # performance, when follow-up data are available
+├── example/              # simulated input data and expected results
+├── model/
+│   ├── full/             # checkpoints, configuration, scalers and global edges
+│   └── ablation/         # the same model without genetic information
+├── reference/            # target ICD list, PRS phenotypes, ICD embeddings, global edges
+├── environment.yml
 └── README.md
 ```
+
+The pipeline reads three files per cohort: `person.tsv`, `diagnosis.tsv` and `prs.parquet`. `inference/config.yaml` lists their columns, and `example/input/` shows the format.
 
 ---
 
 ## Results
 
-*Coming soon.* Planned evaluations include comparison with outcome-specific Cox PH and PheRS baselines, health profile score vs. EMRAge / PhenoAge, PRS and single-ancestry ablations, and cross-cohort validation.
+Results will be added when the manuscript is released. For an external cohort, `inference/06_evaluate.py` reports the time-dependent C-index, the truncated C-index at 1–6 years, prevalence ratios, and the association of $S_{HS}$ with mortality and age-related diseases.
 
 ---
 
@@ -152,15 +184,6 @@ Zhang J, Jin J. LifeGraph: Graph attention networks for interpretable joint
 multi-disease survival prediction and health status using polygenic scores
 and longitudinal EHR. (in preparation)
 ```
-
-## Key references
-
-- Brody S, Alon U, Yahav E. How attentive are graph attention networks? *ICLR* (2022). [arXiv:2105.14491](https://arxiv.org/abs/2105.14491)
-- Nagpal C, Li X, Dubrawski A. Deep Survival Machines. *IEEE J Biomed Health Inform* **25**, 3163–3175 (2021).
-- Royston P, Parmar MKB. Restricted mean survival time. *BMC Med Res Methodol* **13**, 152 (2013).
-- Jin J *et al.* PennPRS. *medRxiv* (2025). doi:10.1101/2025.02.07.25321875
-- Kurki MI *et al.* FinnGen. *Nature* **613**, 508–518 (2023).
-- Xu L *et al.* Improving polygenic risk prediction performance by integrating electronic health records through phenotype embedding. *Am J Hum Genet* **112**, 3030–3045 (2025).
 
 ## Contact
 
