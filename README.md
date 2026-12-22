@@ -172,6 +172,114 @@ These scripts ran on the All of Us Researcher Workbench and are not needed for i
 
 ---
 
+## Applying LifeGraph to a new cohort
+
+The model is applied as trained in All of Us, with no retraining. Each cohort writes three standard files with its own preprocessing; everything after that is the same pipeline for every cohort.
+
+```
+cohort data ──► preprocessing (cohort-specific) ──► person.tsv, diagnosis.tsv, prs.parquet ──► inference/01–06
+```
+
+`example/input/` holds the three files for 700 simulated persons, and `pmbb/00_prepare_pmbb.py` is the preprocessing written for the Penn Medicine BioBank.
+
+### Fixed dates
+
+All dates are fixed by the trained model; do not change them.
+
+| | Dates |
+|---|---|
+| Observation window (diagnoses used as input) | 2006-01-01 to 2015-12-31 |
+| Index date (age is computed here; prediction starts) | 2017-01-01 |
+| Prediction period | 6 years from the index date |
+
+### Standard input files
+
+**`person.tsv`** — tab-separated, one row per person
+
+| Column | Required | Format and meaning |
+|---|---|---|
+| `person_id` | yes | unique identifier, the same as in the other two files |
+| `date_of_birth` | yes | `YYYY-MM-DD` |
+| `sex_at_birth` | yes | `Female` or `Male`; other values are dropped |
+| `ancestry` | yes | genetic ancestry: `EUR`, `EAS`, `AFR` or `AMR`; other values are dropped |
+| `date_of_death` | for evaluation | `YYYY-MM-DD`; empty if alive |
+| `last_ehr_date` | for evaluation | `YYYY-MM-DD`, last date of any EHR record (visits, diagnoses, procedures, drugs, measurements), not only of diagnoses |
+
+**`diagnosis.tsv`** — tab-separated, one row per diagnosis record
+
+| Column | Format and meaning |
+|---|---|
+| `person_id` | as in `person.tsv` |
+| `icd10` | ICD-10 code; `E11`, `E11.9` and `E119` are all read as the root `E11` |
+| `date` | `YYYY-MM-DD` |
+
+- Give all records of all dates. The pipeline picks the observation window and the outcomes itself, and ignores codes outside the 199 target roots.
+- Map ICD-9 codes to ICD-10 beforehand. Numeric ICD-9 codes are ignored, but ICD-9 E and V codes look like ICD-10 codes and would be misread (e.g. `E876.1` as `E87`).
+
+**`prs.parquet`** — one row per person
+
+| Column | Format and meaning |
+|---|---|
+| `person_id` | as in `person.tsv` |
+| `{ICD}_prs_{method}` | 597 columns: 199 ICDs × `C+T-pseudo`, `lassosum2-pseudo`, `LDpred2-pseudo`, e.g. `E11_prs_LDpred2-pseudo` |
+
+- Score each person with every weight file from `download_prs.sh`; `reference/prs_manifest.tsv` names the column of each file.
+- Give the raw score sum (PLINK2 `--score ... cols=scoresums`, column `SCORE1_SUM`), not a standardized score. The pipeline standardizes the scores within each ancestry group of the cohort.
+- Persons with any missing PRS are dropped.
+
+### Settings
+
+Copy `inference/config.yaml` and edit only these entries. Relative paths are read from the folder of the config file.
+
+| Entry | Meaning |
+|---|---|
+| `cohort_name` | name shown in the outputs |
+| `input` | paths of the three standard files |
+| `output_dir` | folder for all outputs |
+| `admin_cutoff` | last date covered by the data release (`YYYY-MM-DD`); `null` scores the cohort without evaluation |
+| `model.run` | `full`, or `ablation` for the same model without PRS |
+| `prs_scaler` | `cohort` (default), or `aou` when an ancestry group is too small for its own mean and SD |
+| `device` | `auto`, `cpu` or `cuda` |
+
+### Run
+
+```bash
+for s in 01_check_inputs 02_build_cohort 03_build_edges 04_build_nodes 05_predict 06_evaluate; do
+  python inference/$s.py my_config.yaml || break
+done
+```
+
+| Step | What it does |
+|---|---|
+| `01_check_inputs` | checks the three files; stops on errors, lists warnings |
+| `02_build_cohort` | applies the inclusion criteria and builds the outcomes |
+| `03_build_edges`, `04_build_nodes` | build each person's disease graph |
+| `05_predict` | six-year risks and the health profile score |
+| `06_evaluate` | performance; needs `date_of_death`, `last_ehr_date` and `admin_cutoff` |
+
+Step 02 keeps persons with sex at birth Female or Male, ancestry EUR, EAS, AFR or AMR, complete PRS, alive on the index date and at least one target diagnosis in the observation window. Follow-up ends at the earliest of death, `last_ehr_date` and `admin_cutoff`.
+
+For the model without PRS, set `model.run: ablation` in a copy of the config, keep the same `output_dir` and run steps 05 and 06 again.
+
+### Outputs
+
+```
+<output_dir>/
+├── qc/                     # input checks
+├── cohort/                 # cohort, flow of the inclusion criteria, ICD coverage
+├── graph/                  # model inputs and outcomes
+└── results/<model run>/
+    ├── risk_6yr.parquet    # six-year risk of each of the 199 ICDs and death, per person
+    ├── health_score.tsv    # rmtl6_death and S_HS (log restricted mean time lost to death); higher = higher risk
+    ├── dsm_params.npz      # survival-curve parameters per person and node
+    ├── run_info.json       # settings of the run
+    └── evaluation/         # aggregate results: start with summary.csv
+```
+
+`evaluation/` holds aggregate tables only, with counts from 1 to 19 hidden, and is the folder meant for sharing after the cohort's own rules are checked. All other outputs are individual-level data and stay with the cohort.
+
+---
+
 ## Repository structure
 
 ```
@@ -203,7 +311,6 @@ LifeGraph/
 └── README.md
 ```
 
-The pipeline reads three files per cohort: `person.tsv`, `diagnosis.tsv` and `prs.parquet`. `inference/config.yaml` lists their columns, and `example/input/` shows the format.
 
 ---
 
