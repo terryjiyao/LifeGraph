@@ -5,8 +5,8 @@
 #   - C-td: time-dependent C-index (Antolini) per node, overall and by ancestry
 #   - truncated C-index at 1-6 years (risk by year t, follow-up cut at t)
 #   - prevalence ratio: observed incidence in the top vs bottom decile of six-year risk
-#   - health score S_HS: C-index for mortality, alone and with chronological age, and hazard ratios
-#     for incident age-related diseases
+#   - health score S_HS: C-index for mortality, alone and with age, sex and the number of observed
+#     diagnoses (N_obs), and hazard ratios for incident age-related diseases adjusted for age, sex and N_obs
 #   Follow-up is cut at the longest follow-up of the AoU training data.
 # Usage : python 06_evaluate.py config.yaml      (after step 05 with the same config)
 # Output: <output_dir>/results/<run>/evaluation/
@@ -205,16 +205,16 @@ pr_disease = pr_df.loc[pr_df["icd"] != "DEATH", "prev_ratio"].dropna()
 print(f"prevalence ratio: {len(pr_disease)} diseases | median {pr_disease.median():.2f}")
 
 # -----------------------------------------------------------------------------
-# 6. Health score S_HS and mortality, compared with chronological age and the number of observed diagnoses
+# 6. Health score S_HS and mortality, compared with age, sex and the number of observed diagnoses (N_obs)
 # -----------------------------------------------------------------------------
 score = pd.read_csv(os.path.join(RESULT_DIR, "health_score.tsv"), sep="\t", dtype={"person_id": str})["S_HS"].to_numpy()
 y_death, t_death = event[:, DEATH_IDX].astype(int), time[:, DEATH_IDX]
 death_rows, n_death = [], int(y_death.sum())
 c_score, c_age, lrt_p = np.nan, np.nan, np.nan
 if n_death >= MIN_EVENTS:
-    cox_df = pd.DataFrame({"T": t_death, "E": y_death, "age": age, "n_obs": n_obs, "S_HS": score})
-    specs = {"Age": ["age"], "Age + N_obs": ["age", "n_obs"], "S_HS": ["S_HS"], "Age + S_HS": ["age", "S_HS"],
-             "Age + N_obs + S_HS": ["age", "n_obs", "S_HS"]}
+    cox_df = pd.DataFrame({"T": t_death, "E": y_death, "age": age, "sex": male.astype(int), "n_obs": n_obs, "S_HS": score})
+    specs = {"Age": ["age"], "Age + Sex": ["age", "sex"], "Age + Sex + N_obs": ["age", "sex", "n_obs"], "S_HS": ["S_HS"],
+             "Age + Sex + S_HS": ["age", "sex", "S_HS"], "Age + Sex + N_obs + S_HS": ["age", "sex", "n_obs", "S_HS"]}
     fits, risk_score = {}, {}
     for name, cols in specs.items():
         fits[name] = CoxPHFitter().fit(cox_df[["T", "E"] + cols], duration_col="T", event_col="E")
@@ -233,7 +233,7 @@ if n_death >= MIN_EVENTS:
         death_rows.append({"model": name, "group": "All", "n": n_samples, "n_death": n_death,
                            "c_index": concordance_index(t_death, -risk_score[name], y_death),
                            "ci_low": np.percentile(boot[name], 2.5), "ci_high": np.percentile(boot[name], 97.5)})
-    c_age, c_score = death_rows[0]["c_index"], death_rows[2]["c_index"]
+    c_age, c_score = death_rows[0]["c_index"], death_rows[3]["c_index"]
 
     # S_HS alone within each ancestry group
     for a in ANCESTRIES:
@@ -242,9 +242,9 @@ if n_death >= MIN_EVENTS:
             death_rows.append({"model": "S_HS", "group": a, "n": int(sel.sum()), "n_death": int(y_death[sel].sum()),
                                "c_index": concordance_index(t_death[sel], -score[sel], y_death[sel])})
 
-    lrt = 2 * (fits["Age + N_obs + S_HS"].log_likelihood_ - fits["Age + N_obs"].log_likelihood_)
+    lrt = 2 * (fits["Age + Sex + N_obs + S_HS"].log_likelihood_ - fits["Age + Sex + N_obs"].log_likelihood_)
     lrt_p = chi2.sf(lrt, 1)
-    print(f"likelihood ratio test, S_HS added to age + N_obs: chi2 = {lrt:.1f}, p = {lrt_p:.2e}")
+    print(f"likelihood ratio test, S_HS added to age + sex + N_obs: chi2 = {lrt:.1f}, p = {lrt_p:.2e}")
 else:
     print(f"mortality: fewer than {MIN_EVENTS} deaths, not evaluated")
 death_df = pd.DataFrame(death_rows, columns=["model", "group", "n", "n_death", "c_index", "ci_low", "ci_high"])
@@ -260,7 +260,7 @@ print(death_df.round(4).to_string(index=False))
 
 # -----------------------------------------------------------------------------
 # 7. S_HS and incident age-related diseases (disease set of Argentieri et al. 2024)
-#    Cox models adjusted for age and the number of observed diagnoses
+#    Cox models adjusted for age, sex and the number of observed diagnoses
 # -----------------------------------------------------------------------------
 AGE_RELATED = {"All-cause mortality": ["DEATH"], "Ischemic heart disease": ["I20", "I21", "I22", "I23", "I24", "I25"],
                "Ischemic stroke": ["I63"], "Type 2 diabetes": ["E11"], "Chronic kidney disease": ["N18"], "COPD": ["J43", "J44"],
@@ -281,7 +281,7 @@ for name, codes in AGE_RELATED.items():
     if e[rows].sum() < MIN_EVENTS:
         print(f"{name}: fewer than {MIN_EVENTS} events, skipped")
         continue
-    d = pd.DataFrame({"T": t[rows], "E": e[rows].astype(int), "age": age[rows], "n_obs": n_obs[rows]})
+    d = pd.DataFrame({"T": t[rows], "E": e[rows].astype(int), "age": age[rows], "sex": male[rows].astype(int), "n_obs": n_obs[rows]})
     try:
         per_sd = CoxPHFitter().fit(d.assign(z=z[rows]), duration_col="T", event_col="E").summary.loc["z"]
         high = CoxPHFitter().fit(d.assign(mid=(tertile[rows] == 1).astype(int), high=(tertile[rows] == 2).astype(int)),
@@ -305,7 +305,7 @@ summary = pd.Series({
     "cohort": cfg["cohort_name"], "model_run": RUN, "n_persons": n_samples, "followup_cap_years": round(T_CAP, 4),
     "diseases_evaluated": len(disease), "ctd_mean": disease.mean(), "ctd_median": disease.median(), "ctd_death": ctd_df["ctd"].iloc[-1],
     "truncated_cindex_6yr_mean": trunc6.mean(), "prevalence_ratio_median": pr_disease.median(),
-    "mortality_cindex_S_HS": c_score, "mortality_cindex_age": c_age, "lrt_p_S_HS_added_to_age_n_obs": lrt_p,
+    "mortality_cindex_S_HS": c_score, "mortality_cindex_age": c_age, "lrt_p_S_HS_added_to_age_sex_n_obs": lrt_p,
     "min_events": MIN_EVENTS, "min_cell_count": MIN_CELL,
 }, name="value")
 summary.to_csv(os.path.join(EVAL_DIR, "summary.csv"), index_label="item")
