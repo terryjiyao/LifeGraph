@@ -5,8 +5,9 @@
 #   - C-td: time-dependent C-index (Antolini) per node, overall and by ancestry
 #   - truncated C-index at 1-6 years (risk by year t, follow-up cut at t)
 #   - prevalence ratio: observed incidence in the top vs bottom decile of six-year risk
-#   - health score S_HS: C-index for mortality, alone and with age, sex and the number of observed
-#     diagnoses (N_obs), and hazard ratios for incident age-related diseases adjusted for age, sex and N_obs
+#   - health score S_HS: C-index for mortality, alone and with age, sex and N_obs, and hazard ratios for
+#     incident age-related diseases adjusted for age, sex and N_obs, as in all_of_us/GH08
+#     N_obs = number of target diseases diagnosed on or before the index date
 #   Follow-up is cut at the longest follow-up of the AoU training data.
 # Usage : python 06_evaluate.py config.yaml      (after step 05 with the same config)
 # Output: <output_dir>/results/<run>/evaluation/
@@ -64,7 +65,7 @@ row_index = pd.read_csv(os.path.join(GRAPH_DIR, "row_index.tsv"), sep="\t", dtyp
 assert np.array_equal(pred["person_id"], row_index["person_id"].to_numpy(dtype=str)), "run step 05 again: persons do not match"
 
 x_person = np.load(os.path.join(GRAPH_DIR, "x_person.npy")).astype(np.float64)
-n_obs = (np.load(os.path.join(GRAPH_DIR, "x_node.npy"), mmap_mode="r")[:, :DEATH_IDX, 0] == 1).sum(axis=1)
+n_obs_window = (np.load(os.path.join(GRAPH_DIR, "x_node.npy"), mmap_mode="r")[:, :DEATH_IDX, 0] == 1).sum(axis=1)
 age, male, ancestry = x_person[:, 0], x_person[:, 1] == 1, row_index["ancestry"].to_numpy()
 covered = pd.read_csv(os.path.join(OUT_DIR, "cohort", "icd_coverage.csv"))["covered"].tolist() + [True]
 n_samples = len(row_index)
@@ -73,6 +74,24 @@ n_samples = len(row_index)
 valid = np.load(os.path.join(GRAPH_DIR, "mask.npy")) == 1
 time = np.load(os.path.join(GRAPH_DIR, "tte.npy")).astype(np.float64)
 event = (np.load(os.path.join(GRAPH_DIR, "y.npy")) == 1) & valid & (time <= T_CAP)
+
+# N_obs: target diseases diagnosed on or before the index date, from the diagnosis dates
+#   (the at-risk mask cannot give it: persons without follow-up after the index date are at risk for no disease)
+INDEX_DATE = pd.Timestamp(cfg["design"]["index_date"], tz="UTC")
+target_set, prev_parts = set(node_list[:DEATH_IDX]), []
+for blk in pd.read_csv(os.path.join(BASE, cfg["input"]["diagnosis"]), sep="\t", dtype=str,
+                       usecols=["person_id", "icd10", "date"], chunksize=5_000_000):
+    blk["icd"] = blk["icd10"].str.upper().str.strip().str[:3]
+    blk["date"] = pd.to_datetime(blk["date"], format="ISO8601", utc=True)
+    blk = blk[blk["icd"].isin(target_set) & (blk["date"] <= INDEX_DATE)]
+    prev_parts.append(blk[["person_id", "icd"]].drop_duplicates())
+prev = pd.concat(prev_parts).drop_duplicates().groupby("person_id").size()
+n_obs = row_index["person_id"].map(prev).fillna(0).to_numpy(dtype=np.int64)
+
+# Check: for persons with follow-up, N_obs equals the number of diseases outside the risk set
+has_followup = valid[:, :DEATH_IDX].any(axis=1)
+assert np.array_equal(n_obs[has_followup], (~valid[has_followup, :DEATH_IDX]).sum(axis=1)), "N_obs does not match the outcome masks"
+print(f"N_obs: median {np.median(n_obs):.0f} | persons without follow-up after the index date: {int((~has_followup).sum()):,}")
 time = np.minimum(time, T_CAP)
 print(f"run: {RUN} | persons: {n_samples:,} | follow-up cut at {T_CAP:.2f} years")
 
@@ -85,7 +104,7 @@ kappa, lam = np.exp(pred["shape"].astype(np.float64)), np.exp(pred["scale"].asty
 # -----------------------------------------------------------------------------
 # 2. Table 1; counts below the limit are hidden
 # -----------------------------------------------------------------------------
-meta = pd.DataFrame({"ancestry": ancestry, "age": age, "male": male, "n_obs": n_obs,
+meta = pd.DataFrame({"ancestry": ancestry, "age": age, "male": male, "n_obs": n_obs_window,
                      "n_incident": event[:, :DEATH_IDX].sum(axis=1), "death": event[:, DEATH_IDX]})
 table1 = {}
 for a in ANCESTRIES + ["All"]:
@@ -210,17 +229,18 @@ print(f"prevalence ratio: {len(pr_disease)} diseases | median {pr_disease.median
 score = pd.read_csv(os.path.join(RESULT_DIR, "health_score.tsv"), sep="\t", dtype={"person_id": str})["S_HS"].to_numpy()
 y_death, t_death = event[:, DEATH_IDX].astype(int), time[:, DEATH_IDX]
 death_rows, n_death = [], int(y_death.sum())
-c_score, c_age, lrt_p = np.nan, np.nan, np.nan
+c_score, c_age, lrt_p, dc_full = np.nan, np.nan, np.nan, {"C": np.nan, "lo": np.nan, "hi": np.nan}
 if n_death >= MIN_EVENTS:
-    cox_df = pd.DataFrame({"T": t_death, "E": y_death, "age": age, "sex": male.astype(int), "n_obs": n_obs, "S_HS": score})
-    specs = {"Age": ["age"], "Age + Sex": ["age", "sex"], "Age + Sex + N_obs": ["age", "sex", "n_obs"], "S_HS": ["S_HS"],
-             "Age + Sex + S_HS": ["age", "sex", "S_HS"], "Age + Sex + N_obs + S_HS": ["age", "sex", "n_obs", "S_HS"]}
+    # Same four models and names as all_of_us/GH08 panel a; with no validation set, Cox models are fit in this cohort
+    cox_df = pd.DataFrame({"T": t_death, "E": y_death, "age": age, "sex": male.astype(int), "n_obs": n_obs, "shs": score})
+    specs = {"age": ["age"], "age + sex + n_obs": ["age", "sex", "n_obs"], "shs": ["shs"],
+             "shs + age + sex + n_obs": ["shs", "age", "sex", "n_obs"]}
     fits, risk_score = {}, {}
     for name, cols in specs.items():
         fits[name] = CoxPHFitter().fit(cox_df[["T", "E"] + cols], duration_col="T", event_col="E")
         risk_score[name] = fits[name].predict_log_partial_hazard(cox_df[cols]).to_numpy()
     # Single scores are used as they are: a Cox fit would turn a score around that points the wrong way
-    risk_score["Age"], risk_score["S_HS"] = age, score
+    risk_score["age"], risk_score["shs"] = age, score
 
     # Paired bootstrap: every model is scored on the same resampled persons
     rng = np.random.default_rng(0)
@@ -229,25 +249,32 @@ if n_death >= MIN_EVENTS:
         b = rng.integers(0, n_samples, n_samples)
         for name in specs:
             boot[name].append(concordance_index(t_death[b], -risk_score[name][b], y_death[b]))
+    c_hat = {name: concordance_index(t_death, -risk_score[name], y_death) for name in specs}
     for name in specs:
-        death_rows.append({"model": name, "group": "All", "n": n_samples, "n_death": n_death,
-                           "c_index": concordance_index(t_death, -risk_score[name], y_death),
-                           "ci_low": np.percentile(boot[name], 2.5), "ci_high": np.percentile(boot[name], 97.5)})
-    c_age, c_score = death_rows[0]["c_index"], death_rows[3]["c_index"]
+        death_rows.append({"type": "C_index", "model": name, "group": "All", "n": n_samples, "n_death": n_death,
+                           "C": c_hat[name], "lo": np.percentile(boot[name], 2.5), "hi": np.percentile(boot[name], 97.5)})
+    # Paired Delta C: S_HS alone vs age alone; full model vs covariates without S_HS
+    for new, ref in [("shs", "age"), ("shs + age + sex + n_obs", "age + sex + n_obs")]:
+        d_boot = np.array(boot[new]) - np.array(boot[ref])
+        death_rows.append({"type": "delta_C", "model": f"{new} vs {ref}", "group": "All", "n": n_samples, "n_death": n_death,
+                           "C": c_hat[new] - c_hat[ref], "lo": np.percentile(d_boot, 2.5), "hi": np.percentile(d_boot, 97.5)})
+    c_age, c_score = c_hat["age"], c_hat["shs"]
+    dc_full = death_rows[-1]
 
     # S_HS alone within each ancestry group
     for a in ANCESTRIES:
         sel = ancestry == a
         if y_death[sel].sum() >= MIN_EVENTS:
-            death_rows.append({"model": "S_HS", "group": a, "n": int(sel.sum()), "n_death": int(y_death[sel].sum()),
-                               "c_index": concordance_index(t_death[sel], -score[sel], y_death[sel])})
+            death_rows.append({"type": "C_index", "model": "shs", "group": a, "n": int(sel.sum()), "n_death": int(y_death[sel].sum()),
+                               "C": concordance_index(t_death[sel], -score[sel], y_death[sel])})
 
-    lrt = 2 * (fits["Age + Sex + N_obs + S_HS"].log_likelihood_ - fits["Age + Sex + N_obs"].log_likelihood_)
+    lrt = 2 * (fits["shs + age + sex + n_obs"].log_likelihood_ - fits["age + sex + n_obs"].log_likelihood_)
     lrt_p = chi2.sf(lrt, 1)
     print(f"likelihood ratio test, S_HS added to age + sex + N_obs: chi2 = {lrt:.1f}, p = {lrt_p:.2e}")
 else:
     print(f"mortality: fewer than {MIN_EVENTS} deaths, not evaluated")
-death_df = pd.DataFrame(death_rows, columns=["model", "group", "n", "n_death", "c_index", "ci_low", "ci_high"])
+death_df = pd.DataFrame(death_rows, columns=["type", "model", "group", "n", "n_death", "C", "lo", "hi"])
+death_df["n_boot"] = np.where(death_df["group"] == "All", N_BOOT, 0)
 # Hide the group sizes that Table 1 hides
 for j in death_df.index[death_df["group"] != "All"]:
     a = death_df.loc[j, "group"]
@@ -259,14 +286,14 @@ death_df.to_csv(os.path.join(EVAL_DIR, "mortality_cindex.csv"), index=False)
 print(death_df.round(4).to_string(index=False))
 
 # -----------------------------------------------------------------------------
-# 7. S_HS and incident age-related diseases (disease set of Argentieri et al. 2024)
-#    Cox models adjusted for age, sex and the number of observed diagnoses
+# 7. S_HS and incident age-related diseases (disease set of Argentieri et al. 2024, as in all_of_us/GH08)
+#    Cox models adjusted for age, sex and N_obs
 # -----------------------------------------------------------------------------
 AGE_RELATED = {"All-cause mortality": ["DEATH"], "Ischemic heart disease": ["I20", "I21", "I22", "I23", "I24", "I25"],
                "Ischemic stroke": ["I63"], "Type 2 diabetes": ["E11"], "Chronic kidney disease": ["N18"], "COPD": ["J43", "J44"],
                "Chronic liver disease": ["K70", "K73", "K74", "K76"], "All-cause dementia": ["F01", "F02", "F03", "G30"],
                "Alzheimer's disease": ["G30"], "Parkinson's disease": ["G20"], "Osteoarthritis": ["M15", "M16", "M17", "M18", "M19"],
-               "Osteoporosis": ["M80", "M81"], "Rheumatoid arthritis": ["M05", "M06"], "Macular degeneration": ["H35"]}
+               "Rheumatoid arthritis": ["M05", "M06"]}
 z = (score - score.mean()) / score.std()
 tertile = np.digitize(score, np.percentile(score, [100 / 3, 200 / 3]))
 hr_rows = []
@@ -305,7 +332,8 @@ summary = pd.Series({
     "cohort": cfg["cohort_name"], "model_run": RUN, "n_persons": n_samples, "followup_cap_years": round(T_CAP, 4),
     "diseases_evaluated": len(disease), "ctd_mean": disease.mean(), "ctd_median": disease.median(), "ctd_death": ctd_df["ctd"].iloc[-1],
     "truncated_cindex_6yr_mean": trunc6.mean(), "prevalence_ratio_median": pr_disease.median(),
-    "mortality_cindex_S_HS": c_score, "mortality_cindex_age": c_age, "lrt_p_S_HS_added_to_age_sex_n_obs": lrt_p,
+    "mortality_cindex_S_HS": c_score, "mortality_cindex_age": c_age,
+    "mortality_delta_c_full_vs_covariates": dc_full["C"], "lrt_p_S_HS_added_to_age_sex_n_obs": lrt_p,
     "min_events": MIN_EVENTS, "min_cell_count": MIN_CELL,
 }, name="value")
 summary.to_csv(os.path.join(EVAL_DIR, "summary.csv"), index_label="item")

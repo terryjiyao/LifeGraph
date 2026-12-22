@@ -36,7 +36,7 @@ device: auto                           # auto, cpu or cuda
 evaluation:
   min_events: 20                       # events needed to evaluate a disease
   min_events_ancestry: 100             # events needed to evaluate a disease within one ancestry group
-  n_bootstrap: 100                     # bootstrap samples for the C-index of mortality
+  n_bootstrap: 500                     # bootstrap samples for the C-index of mortality (as in all_of_us/GH08)
   min_cell_count: 20                   # counts of 1 to 19 are written as "<20" in the result tables
 
 # ---- Files of this repository ----
