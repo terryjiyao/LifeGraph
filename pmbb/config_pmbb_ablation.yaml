@@ -1,0 +1,73 @@
+# =============================================================================
+# LifeGraph settings for the Penn Medicine BioBank (PMBB), release 2026-4.0: model without PRS
+#   Same as config_pmbb.yaml except model.run. Run steps 00-04 with config_pmbb.yaml,
+#   then steps 05 and 06 with this file; both runs share pmbb_data/.
+#   Step 00 : python pmbb/00_prepare_pmbb.py pmbb/config_pmbb.yaml   (writes the three standard files)
+#   Steps 01-06: python inference/0N_....py pmbb/config_pmbb.yaml
+# Relative paths are resolved from the folder of this config file.
+# Step 00 writes the input files and steps 01-06 write their outputs to pmbb_data/ in the repository.
+# pmbb_data/ holds individual-level data: it is ignored by git and must stay on the PMBB server.
+# =============================================================================
+
+cohort_name: PMBB
+
+# ---- Standard input files, prepared by the cohort-specific preprocessing ----
+input:
+  person: ../pmbb_data/person.tsv                                      # person_id, date_of_birth, sex_at_birth, ancestry[, date_of_death, last_ehr_date]
+  diagnosis: ../pmbb_data/diagnosis.tsv                                # person_id, icd10, date (one row per record, all dates)
+  prs: ../pmbb_data/prs.parquet                                        # person_id + 597 columns {icd}_prs_{method}, raw score sums
+
+# ---- Output folder: intermediate files and results/<model run> ----
+output_dir: ../pmbb_data/output
+
+# ---- Last date covered by the data release (YYYY-MM-DD) ----
+# Needed for outcomes (evaluation). Use null when the cohort is only scored.
+admin_cutoff: "2026-03-26"                # latest condition date in release 2026-4.0; step 00 reports the latest date of every table
+
+# ---- Model: "full" or "ablation" (without PRS) ----
+model:
+  run: ablation
+  checkpoint: gat_dsm_best_ctd.pt
+
+# ---- PRS standardization ----
+# cohort: z-score within each ancestry group of this cohort (default, as in AoU training)
+# aou:    AoU training scalers; only when an ancestry group is too small for its own mean and SD
+prs_scaler: cohort
+
+batch_size: 64
+device: auto                           # auto, cpu or cuda
+
+# ---- Evaluation (step 06) ----
+evaluation:
+  min_events: 20                       # events needed to evaluate a disease
+  min_events_ancestry: 100             # events needed to evaluate a disease within one ancestry group
+  n_bootstrap: 100                     # bootstrap samples for the C-index of mortality
+  min_cell_count: 20                   # counts of 1 to 19 are written as "<20" in the result tables
+
+# ---- PMBB raw data, used by step 00 only ----
+pmbb:
+  release: PMBB-Release-2026-4.0
+  phenotype_dir: /static/PMBB/PMBB-Release-2026-4.0/Phenotype/4.0
+  pca_dir: /static/PMBB/PMBB-Release-2026-4.0/Imputed/PCA/by_ancestry     # one eigenvector file per ancestry
+  sscore_dir: /project/JinLab/LifeGraph/PMBB_PRS_LifeGraph                  # <trait folder>/<model>.sscore, scored earlier with PLINK2
+  # Tables and date columns that count as EHR activity for last_ehr_date (same domains as AoU GH01)
+  ehr_activity:
+    visit_occurrence: visit_start_date
+    condition_occurrence: condition_start_date
+    procedure_occurrence: procedure_date
+    drug_exposure: drug_exposure_start_date
+    measurement_misc: measurement_date
+    labs_*: measurement_date
+    vitals_*: measurement_date
+
+# ---- Files of this repository ----
+repo:
+  model_dir: ../model
+  model_code_dir: ../all_of_us         # folder with GH07_model.py
+  reference_dir: ../reference
+
+# ---- Study design of the trained model: do not change ----
+design:
+  obs_start: "2006-01-01"              # observation window start (inclusive)
+  obs_end: "2016-01-01"                # observation window end (exclusive)
+  index_date: "2017-01-01"
