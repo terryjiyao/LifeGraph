@@ -61,7 +61,9 @@ person["date_of_birth"] = dob.fillna(dob_parts)
 
 # Sex at birth: 8507 male, 8532 female; any other concept is dropped in step 02
 person["sex_at_birth"] = person_raw["gender_concept_id"].map({"8507": "Male", "8532": "Female"}).fillna("Other")
-report.append(f"person table: {len(person):,} persons | without date of birth: {int(person['date_of_birth'].isna().sum()):,}")
+# Persons without a date of birth have no age at the index date and are left out
+report.append(f"person table: {len(person):,} persons | without date of birth (left out): {int(person['date_of_birth'].isna().sum()):,}")
+person = person[person["date_of_birth"].notna()].reset_index(drop=True)
 report.append("sex at birth: " + ", ".join(f"{k} {v:,}" for k, v in person["sex_at_birth"].value_counts().items()))
 person_ids = set(person["person_id"])
 
