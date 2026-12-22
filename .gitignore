@@ -1,5 +1,6 @@
 # Pipeline outputs and individual-level data must not be committed
 output/
+pmbb_data/
 *.sscore
 *.sscore.*
 *.pgen

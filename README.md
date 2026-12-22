@@ -139,7 +139,7 @@ bash inference/download_prs.sh                    # saves to prs_weights/ in thi
 bash inference/download_prs.sh /path/to/folder    # or to a folder with more space
 ```
 
-The script downloads one archive (about 3.1 GB), verifies its checksum and unpacks 597 weight files: 199 FinnGen R12 phenotypes × 3 methods (C+T, LDpred2, lassosum2), trained with PennPRS. It ends with `[PASS]`. After an interruption, run the same command again.
+The script downloads one archive (3.1 GB; 8.4 GB unpacked, so keep about 12 GB free), verifies its checksum and unpacks 597 weight files: 199 FinnGen R12 phenotypes × 3 methods (C+T, LDpred2, lassosum2), trained with PennPRS. It ends with `[PASS]`. After an interruption, run the same command again.
 
 ```
 prs_weights/FinnGen_PRS_LifeGraph/
@@ -194,6 +194,7 @@ LifeGraph/
 │   ├── 05_predict.py     # six-year risks and health profile score
 │   └── 06_evaluate.py    # performance, when follow-up data are available
 ├── example/              # simulated input data and expected results
+├── pmbb/                 # PMBB: step 00 (release -> three input files) and its settings
 ├── model/
 │   ├── full/             # checkpoints, configuration, scalers and global edges
 │   └── ablation/         # the same model without genetic information
